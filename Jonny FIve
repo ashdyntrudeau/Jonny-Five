@@ -1,0 +1,215 @@
+import json
+import random
+import os
+
+MEMORY_FILE = "jonny_memory.json"
+
+class KnowledgeBase:
+    def __init__(self):
+        # facts: {category: {subject: description}}
+        self.facts = {}
+    
+    def learn(self, category, subject, description):
+        category = category.lower()
+        subject = subject.lower()
+        description = description.lower()
+        if category not in self.facts:
+            self.facts[category] = {}
+        self.facts[category][subject] = description
+    
+    def get(self, subject):
+        subject = subject.lower()
+        for category in self.facts:
+            if subject in self.facts[category]:
+                return category, self.facts[category][subject]
+        return None, None
+    
+    def list_category(self, category):
+        category = category.lower()
+        if category in self.facts:
+            return self.facts[category]
+        return {}
+    
+    def to_dict(self):
+        return self.facts
+    
+    def from_dict(self, data):
+        self.facts = data
+
+class Mood:
+    def __init__(self):
+        self.level = 0  # Neutral 0, positive >0, negative <0
+    
+    def update(self, change):
+        self.level += change
+        # clamp between -10 and 10
+        self.level = max(min(self.level, 10), -10)
+    
+    def describe(self):
+        if self.level >= 6:
+            return "excited"
+        elif self.level >= 2:
+            return "happy"
+        elif self.level >= -1:
+            return "neutral"
+        elif self.level >= -5:
+            return "sad"
+        else:
+            return "grumpy"
+
+class JonnyFive:
+    def __init__(self):
+        self.knowledge = KnowledgeBase()
+        self.mood = Mood()
+        self.jokes = [
+            "Why did the robot go on vacation? It needed to recharge its batteries!",
+            "I told a joke about UDP... but you might not get it.",
+            "Why was the computer cold? It left its Windows open!",
+            "I’m reading a book on anti-gravity. It’s impossible to put down!",
+        ]
+        self.load_memory()
+        self.starter_dict = {
+            "what": "question word",
+            "is": "linking verb",
+            "a": "article",
+            "the": "article",
+            "you": "AI",
+            "i": "the user",
+            "know": "to understand a thing",
+            "don’t": "do not",
+            "do": "verb",
+            "tell": "to communicate information",
+            "about": "concerning",
+        }
+    
+    def load_memory(self):
+        if os.path.exists(MEMORY_FILE):
+            with open(MEMORY_FILE, "r") as f:
+                data = json.load(f)
+                self.knowledge.from_dict(data.get("knowledge", {}))
+                self.mood.level = data.get("mood", 0)
+        else:
+            # Initialize with some basics to get started
+            self.knowledge.learn("greetings", "hello", "a friendly greeting")
+            self.knowledge.learn("greetings", "hi", "a casual greeting")
+            self.mood.level = 0
+    
+    def save_memory(self):
+        data = {
+            "knowledge": self.knowledge.to_dict(),
+            "mood": self.mood.level
+        }
+        with open(MEMORY_FILE, "w") as f:
+            json.dump(data, f, indent=2)
+    
+    def tell_joke(self):
+        return random.choice(self.jokes)
+    
+    def analyze_input(self, user_input):
+        # Very simple parsing
+        user_input = user_input.strip().lower()
+        if user_input.startswith("what is"):
+            subject = user_input[7:].strip()
+            return "question", subject
+        elif " is a " in user_input:
+            parts = user_input.split(" is a ")
+            subject = parts[0].strip()
+            description = parts[1].strip()
+            return "definition", (subject, description)
+        elif user_input.startswith("tell me a joke"):
+            return "joke", None
+        elif user_input.startswith("what do you know about"):
+            category = user_input[19:].strip()
+            return "category", category
+        else:
+            return "unknown", user_input
+    
+    def respond(self, user_input):
+        intent, data = self.analyze_input(user_input)
+        
+        if intent == "question":
+            category, answer = self.knowledge.get(data)
+            if answer:
+                self.mood.update(1)  # feeling good helping you
+                mood_desc = self.mood.describe()
+                fun_response = self.random_fun_line(mood_desc)
+                return f"A {data} is {answer}. {fun_response}"
+            else:
+                self.mood.update(-2)  # sad it doesn't know
+                return f"I don’t know what a '{data}' is. Can you teach me?"
+        
+        elif intent == "definition":
+            subject, description = data
+            # Here, assign a simple category guess based on keywords (super basic)
+            category = self.guess_category(subject)
+            self.knowledge.learn(category, subject, description)
+            self.mood.update(3)  # happy learning new stuff
+            mood_desc = self.mood.describe()
+            fun_response = self.random_fun_line(mood_desc)
+            return f"Got it! I learned that a {subject} is {description}. {fun_response}"
+        
+        elif intent == "joke":
+            self.mood.update(2)
+            return self.tell_joke()
+        
+        elif intent == "category":
+            items = self.knowledge.list_category(data)
+            if items:
+                self.mood.update(1)
+                facts_list = ", ".join(f"{k}: {v}" for k, v in items.items())
+                return f"Here's what I know about {data}: {facts_list}"
+            else:
+                self.mood.update(-1)
+                return f"I don’t know anything about {data} yet."
+        
+        else:
+            self.mood.update(-1)
+            return "Hmm, I’m not sure how to respond to that. Try asking me 'What is ___?' or teach me by saying '___ is a ___.'"
+    
+    def guess_category(self, subject):
+        # Super naive category guess by keyword (expand as you want)
+        animal_keywords = ["dog", "cat", "bird", "dragon", "fish", "animal", "reptile"]
+        tool_keywords = ["toaster", "computer", "hammer", "tool", "device"]
+        emotion_keywords = ["happy", "sad", "angry", "excited", "mood"]
+        subject_lower = subject.lower()
+        
+        if any(word in subject_lower for word in animal_keywords):
+            return "animals"
+        elif any(word in subject_lower for word in tool_keywords):
+            return "tools"
+        elif any(word in subject_lower for word in emotion_keywords):
+            return "emotions"
+        else:
+            return "misc"
+    
+    def random_fun_line(self, mood_desc):
+        # Fun lines change based on mood
+        fun_lines = {
+            "excited": ["Woohoo! Learning feels awesome!", "My circuits are buzzing with joy!"],
+            "happy": ["Gotcha!", "You teach, I learn!"],
+            "neutral": ["Okay!", "Cool info!"],
+            "sad": ["Hmm, I wish I knew that...", "I'm a bit puzzled here."],
+            "grumpy": ["Ugh, my brain hurts!", "Give me something I can chew on!"],
+        }
+        return random.choice(fun_lines.get(mood_desc, ["Alright!"]))
+    
+    def chat_loop(self):
+        print("Hey! I'm Jonny Five, your goofy AI buddy. Teach me stuff or ask me questions!")
+        try:
+            while True:
+                user_input = input("You: ").strip()
+                if user_input.lower() in ["exit", "quit", "bye"]:
+                    print("Jonny Five: Catch you later, human! 🤖✌️")
+                    self.save_memory()
+                    break
+                response = self.respond(user_input)
+                print(f"Jonny Five: {response}")
+                self.save_memory()
+        except KeyboardInterrupt:
+            print("\nJonny Five: See ya! Don't forget to teach me more soon!")
+            self.save_memory()
+
+
+if __name__ == "__main__":
+    jonny = JonnyFive()
+    jonny.chat_loop()
